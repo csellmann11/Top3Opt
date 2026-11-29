@@ -5,7 +5,9 @@ include("hypre_conversion.jl")
 
 # Size, iteration count and native setup/solve time of the most recent linear solve
 # (either backend); the driver reads it for the per-step calibration record.
-const LAST_SOLVE = Ref((n=0, nnz=0, iterations=0, setup=0.0, solve=0.0))
+if !isdefined(@__MODULE__, :LAST_SOLVE)
+    const LAST_SOLVE = Ref((n=0, nnz=0, iterations=0, setup=0.0, solve=0.0))
+end
 
 function solve_lse_hypre(
     k_global::SparseMatrixCSC,
@@ -22,7 +24,8 @@ function solve_lse_hypre(
     try
         # Refill task-local Julia conversion buffers, but create a fresh native
         # matrix for this step. No old connectivity or AMG hierarchy is reused.
-        @timeit to "hypre_matrix_conversion" A = _hypre_matrix(k_global,workspace)
+        # PCG requires a symmetric matrix, so its stored columns are handed over as rows.
+        @timeit to "hypre_matrix_conversion" A = _hypre_matrix(k_global,workspace;symmetric=true)
         precond = HYPRE.BoomerAMG(;
             NumFunctions=3,       # 3 DOFs for elasticity
             CoarsenType=10,       # HMIS (High-Parallel/Low-Memory Coarsening)

@@ -1,5 +1,6 @@
 using SparseArrays
 using Ju3VEM 
+isdefined(@__MODULE__,:index_chunks) || include("utils/threading.jl")
 
 
 function create_dense_node_id_map(mesh::Mesh{D}) where {D}
@@ -108,6 +109,80 @@ function get_sparsity_pattern(
     small_sparse_pattern = node2el_id * node2el_id' 
 
     return _expand_sparsity_blocks(small_sparse_pattern, U, workspace)
+end
+
+
+"""
+    sparsity_pattern(node_lists, n_nodes, U; workspace=nothing)
+
+The pattern of `get_sparsity_pattern`, built from the node list of every element
+(`node_lists[e]`, node numbers 1..n_nodes): two nodes are coupled if they share an
+element, and every coupling is a dense U×U block. For each node the nodes of its
+elements are gathered, sorted and made unique; the nodes are independent, so this
+runs on all threads, once to size the columns and once to fill them.
+"""
+function sparsity_pattern(node_lists::AbstractVector{<:AbstractVector{<:Integer}},
+        n_nodes::Int, U::Int; workspace::Union{Nothing,SparsityWorkspace} = nothing)
+    # elements of every node (CSR)
+    element_ptr = zeros(Int, n_nodes + 1)
+    for nodes in node_lists, node in nodes
+        element_ptr[node + 1] += 1
+    end
+    element_ptr[1] = 1
+    for node in 1:n_nodes
+        element_ptr[node + 1] += element_ptr[node]
+    end
+    elements = Vector{Int}(undef, element_ptr[end] - 1)
+    next = copy(element_ptr)
+    for (element, nodes) in enumerate(node_lists), node in nodes
+        elements[next[node]] = element
+        next[node] += 1
+    end
+
+    # sorted neighbours of `node` in `scratch`
+    function neighbours!(scratch, node)
+        empty!(scratch)
+        for k in element_ptr[node]:element_ptr[node + 1] - 1
+            append!(scratch, node_lists[elements[k]])
+        end
+        return unique!(sort!(scratch; alg = QuickSort)) # in place, unlike the default
+    end
+
+    chunks = index_chunks(1:n_nodes)
+    n_neighbours = Vector{Int}(undef, n_nodes)
+    Threads.@threads for chunk in chunks
+        scratch = Int[]
+        for node in chunk
+            n_neighbours[node] = length(neighbours!(scratch, node))
+        end
+    end
+
+    n = n_nodes * U
+    colptr = workspace === nothing ? Vector{Int}(undef, n + 1) : resize!(workspace.colptr, n + 1)
+    colptr[1] = 1
+    for node in 1:n_nodes, component in 1:U
+        column = (node - 1) * U + component
+        colptr[column + 1] = colptr[column] + n_neighbours[node] * U
+    end
+    n_entries = colptr[end] - 1
+    rowvals = workspace === nothing ? Vector{Int}(undef, n_entries) : resize!(workspace.rowvals, n_entries)
+    values = workspace === nothing ? Vector{Float64}(undef, n_entries) : resize!(workspace.values, n_entries)
+
+    Threads.@threads for chunk in chunks
+        scratch = Int[]
+        for node in chunk
+            neighbours!(scratch, node)
+            for component in 1:U
+                position = colptr[(node - 1) * U + component]
+                @inbounds for neighbour in scratch, row_component in 1:U
+                    rowvals[position] = (neighbour - 1) * U + row_component
+                    values[position] = 0.0
+                    position += 1
+                end
+            end
+        end
+    end
+    return SparseMatrixCSC(n, n, colptr, rowvals, values)
 end
 
 

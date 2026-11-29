@@ -90,8 +90,9 @@ function run_optimization(
     density_projection = DensityProjection(projection_options,states.area_vec;rho_min=sim_pars.χmin)
     transfer = DensityTransferWorkspace()
     workspace = DensityMechanicalWorkspace(length(states.χ_vec))
-    # The stiffness matrix of a step is dead once the next one is assembled.
-    sparsity_workspace = SparsityWorkspace()
+    # Element data and matrix storage of the assembly, kept across the steps. The
+    # stiffness matrix of a step is dead once the next one is assembled.
+    assembly_workspace = AssemblyWorkspace{D}()
     ch = nothing
     density_cache = nothing
     error_cache = nothing
@@ -124,7 +125,7 @@ function run_optimization(
             rebuild_operator = false
         end
 
-        @timeit to "compute_displacement" u,k_global,eldata_col = compute_displacement(cv,ch,states,rhs_fun,sim_pars;sparsity_workspace)
+        @timeit to "compute_displacement" u,k_global,eldata_col = compute_displacement(cv,ch,states,rhs_fun,sim_pars;workspace=assembly_workspace)
         element_error = nothing
         if optimization_step < MAX_OPT_STEPS && (do_adaptivity || optimization_step in take_snapshots_at)
             @timeit to "adaptivity" begin
@@ -220,9 +221,10 @@ function run_optimization(
 
             if any(ref_marker) || any(coarse_marker)
                 @timeit to "mesh_clearing" clear_up_topo!(cv.mesh.topo)
-                @timeit to "adapt_mesh" cv = adapt_mesh(cv,coarse_marker,ref_marker)
+                @timeit to "adapt_mesh" cv = adapt_mesh(cv,coarse_marker,ref_marker;workspace=assembly_workspace)
                 @timeit to "update_states_after_mesh_adaption" update_states_after_mesh_adaption!(
-                    states,cv,ref_marker,coarse_marker;workspace=transfer)
+                    states,cv,ref_marker,coarse_marker;workspace=transfer,
+                    changed_faces=assembly_workspace.changed_faces)
                 rebuild_operator = true
                 error_rebuild = true
             end
@@ -231,7 +233,7 @@ function run_optimization(
 
     # One final equilibrium solve aligns exported displacement with the accepted
     # physical density, including the final projection-continuation change.
-    @timeit to "compute_displacement" u,k_global,eldata_col = compute_displacement(cv,ch,states,rhs_fun,sim_pars;sparsity_workspace)
+    @timeit to "compute_displacement" u,k_global,eldata_col = compute_displacement(cv,ch,states,rhs_fun,sim_pars;workspace=assembly_workspace)
     sim_results.final_strain_energy = dot(u,k_global*u)/2
     full_name = joinpath(vtk_folder_name, "final_res")
     if error_estimator == :pu_dwr

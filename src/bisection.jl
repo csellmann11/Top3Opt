@@ -28,27 +28,40 @@ function compute_strain_energy!(
 
     resize!(Ψvec,length(states.χ_vec))
     base = get_base(BaseInfo{3,1,3}())
-    e2s = states.el_id_to_state_id
+    el_ids = states.el_id_to_state_id.keys # active elements in state order
+    pars = (sim_pars.λ,sim_pars.μ,1.0)
 
-    for (el_id,elem_data) in eldata_col
-        state_id = e2s[el_id]
-        proj_s = stretch(elem_data.proj_s,Val(U))
-
-        node_ids = elem_data.node_ids 
-        bc   = states.x_vec[state_id]  
-        h    = elem_data.hvol # VEM scaling length (cell diameter)
-
-        setsize!(dofs,(length(node_ids)*U,))
-        get_dofs!(dofs.array,dh,node_ids)
-        uel = @view u[dofs]
-        uπ = sol_proj(base,uel,proj_s)
-        ∇u   = ∇x(uπ,h,zero(bc))
-        Ψ0 = eval_psi_fun(mat_law,∇u,(sim_pars.λ,sim_pars.μ,1.0)) 
-
-        Ψvec[state_id]    = Ψ0 
+    # Cells are independent: each task reads `u` and writes its own entries of Ψvec.
+    Threads.@threads for chunk in index_chunks(eachindex(el_ids))
+        for state_id in chunk
+            elem_data = eldata_col[el_ids[state_id]]
+            uπ = projected_displacement(base,elem_data,dh,u)
+            # h is the VEM scaling length (cell diameter)
+            ∇u = ∇x(uπ,elem_data.hvol,zero(states.x_vec[state_id]))
+            Ψvec[state_id] = eval_psi_fun(mat_law,∇u,pars)
+        end
     end
     Ψvec
 end
+
+"""
+Polynomial projection of the displacement on one element: component c has the
+coefficients `proj_s * u_c`, with u_c the nodal values of that component.
+"""
+function projected_displacement(base::Ju3VEM.VEMGeo.PolynomialBase{D,O,U,L},
+        elem_data::ElData,dh::DofHandler{D,U},u::AbstractVector{Float64}) where {D,O,U,L}
+    proj_s = elem_data.proj_s
+    coeffs = zero(SMatrix{L,U,Float64})
+    @inbounds for (j,node_id) in enumerate(elem_data.node_ids)
+        dofs = dh.dof_mapping[node_id]
+        column = SVector{L,Float64}(ntuple(l -> proj_s[l,j],Val(L)))
+        coeffs += column * SVector{U,Float64}(ntuple(c -> u[dofs[c]],Val(U)))'
+    end
+    return component_polynomials(coeffs,base)
+end
+# Separate function: `coeffs` is reassigned above and must not be captured there.
+component_polynomials(coeffs::SMatrix{L,U},base) where {L,U} = SVector{U}(ntuple(
+    c -> Ju3VEM.VEMGeo.Polynomial(SVector{L,Float64}(ntuple(l -> coeffs[l,c],Val(L))),base.base),Val(U)))
 
 
 

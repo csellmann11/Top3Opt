@@ -1,5 +1,6 @@
 using SparseArrays
 import HYPRE
+isdefined(@__MODULE__,:index_chunks) || include("threading.jl")
 
 """
 Reusable Julia storage for CSC-to-HYPRE conversion. Every conversion rebuilds
@@ -13,11 +14,13 @@ struct HypreConversionWorkspace
     cols::Vector{HYPRE.LibHYPRE.HYPRE_BigInt}
     values::Vector{HYPRE.LibHYPRE.HYPRE_Complex}
     lastinds::Vector{Int}
+    offd_sizes::Vector{HYPRE.LibHYPRE.HYPRE_Int} # all zero: one process has no off-diagonal block
 end
 
 HypreConversionWorkspace() = HypreConversionWorkspace(
     HYPRE.LibHYPRE.HYPRE_Int[], HYPRE.LibHYPRE.HYPRE_BigInt[],
-    HYPRE.LibHYPRE.HYPRE_BigInt[], HYPRE.LibHYPRE.HYPRE_Complex[], Int[])
+    HYPRE.LibHYPRE.HYPRE_BigInt[], HYPRE.LibHYPRE.HYPRE_Complex[], Int[],
+    HYPRE.LibHYPRE.HYPRE_Int[])
 
 const _HYPRE_CONVERSION_WORKSPACE_KEY = gensym(:toopt_hypre_conversion)
 
@@ -40,8 +43,13 @@ end
 Rebuild the package's row-packed input format using reusable buffers. Returned
 arrays belong to `workspace` and are overwritten by the next conversion.
 This retains buffer capacity, not connectivity or matrix values.
+
+`symmetric=true` promises A == A' (up to roundoff). The stored columns are then the
+rows, so the transposition is skipped: only the index widths are converted, and the
+values are returned as stored in `A`, not copied.
 """
-function hypre_conversion_data!(workspace::HypreConversionWorkspace, A::SparseMatrixCSC)
+function hypre_conversion_data!(workspace::HypreConversionWorkspace, A::SparseMatrixCSC;
+        symmetric::Bool=false)
     n = size(A,1)
     size(A,2) == n || throw(DimensionMismatch("HYPRE requires a square matrix"))
     n > 0 || throw(ArgumentError("HYPRE requires a nonempty matrix"))
@@ -50,6 +58,7 @@ function hypre_conversion_data!(workspace::HypreConversionWorkspace, A::SparseMa
     HYPRE.LibHYPRE.HYPRE_BigInt(n)
     HYPRE.LibHYPRE.HYPRE_Int(nnz(A))
 
+    symmetric && return symmetric_conversion_data!(workspace,A,nrows)
     ncols,rows,cols,values,lastinds = workspace.ncols,workspace.rows,
         workspace.cols,workspace.values,workspace.lastinds
     resize!(ncols,n); resize!(rows,n); resize!(lastinds,n)
@@ -77,10 +86,37 @@ function hypre_conversion_data!(workspace::HypreConversionWorkspace, A::SparseMa
     return nrows,ncols,rows,cols,values
 end
 
-function _hypre_matrix(A::SparseMatrixCSC, workspace::HypreConversionWorkspace)
-    nrows,ncols,rows,cols,values = hypre_conversion_data!(workspace,A)
+function symmetric_conversion_data!(workspace::HypreConversionWorkspace,A::SparseMatrixCSC,nrows)
+    n = size(A,1)
+    colptr, source_rows = A.colptr, rowvals(A)
+    ncols, rows = resize!(workspace.ncols,n), resize!(workspace.rows,n)
+    cols = resize!(workspace.cols,nnz(A))
+    Threads.@threads for chunk in index_chunks(1:n)
+        @inbounds for i in chunk
+            rows[i] = i
+            ncols[i] = colptr[i+1]-colptr[i]
+        end
+    end
+    Threads.@threads for chunk in index_chunks(1:nnz(A))
+        @inbounds @simd for k in chunk
+            cols[k] = source_rows[k]
+        end
+    end
+    return nrows,ncols,rows,cols,nonzeros(A)
+end
+
+function _hypre_matrix(A::SparseMatrixCSC, workspace::HypreConversionWorkspace;
+        symmetric::Bool=false)
+    nrows,ncols,rows,cols,values = hypre_conversion_data!(workspace,A;symmetric)
     matrix = HYPRE.HYPREMatrix(HYPRE.MPI.COMM_SELF,1,size(A,1))
     try
+        # With the exact row sizes HYPRE writes each row into its final storage (no
+        # per-row staging buffer, a cheap assemble), and the OMP flag inserts the rows
+        # on all OpenMP threads.
+        offd_sizes = fill!(resize!(workspace.offd_sizes,size(A,1)),0)
+        HYPRE.LibHYPRE.@check HYPRE.LibHYPRE.HYPRE_IJMatrixSetDiagOffdSizes(matrix,ncols,offd_sizes)
+        HYPRE.LibHYPRE.@check HYPRE.LibHYPRE.HYPRE_IJMatrixInitialize(matrix)
+        HYPRE.LibHYPRE.@check HYPRE.LibHYPRE.HYPRE_IJMatrixSetOMPFlag(matrix,1)
         HYPRE.LibHYPRE.@check HYPRE.LibHYPRE.HYPRE_IJMatrixSetValues(
             matrix,nrows,ncols,rows,cols,values)
         HYPRE.Internals.assemble_matrix(matrix)

@@ -165,37 +165,49 @@ end
 
 
 """
-    update_facedata(mesh, old) -> Dict
+    update_facedata!(facedata_col, mesh) -> changed
 
-Face data for the adapted mesh. A root face that already existed and still has the
-same nodes (no edge of it was split or merged) keeps its `FaceData` object; a face
-whose node list changed keeps its geometry integrals and only gets a new projector;
-only new faces are computed from scratch. Reused entries are exactly what a full
-rebuild would compute, since they depend only on the face's nodes.
+Bring the face data to the adapted mesh, in place. A root face that already existed
+and still has the same nodes (no edge of it was split or merged) keeps its `FaceData`;
+a face whose node list changed keeps its geometry integrals and only gets a new
+projector; only new faces are computed from scratch. Kept entries are exactly what a
+full rebuild would compute, since they depend only on the face's nodes.
+`changed[face_id]` marks the root faces that were not kept.
 """
-function update_facedata(mesh::Mesh{3,StandardEl{K}}, old::Dict{Int,FD}) where {K,FD}
+function update_facedata!(facedata_col::Dict{Int,FD}, mesh::Mesh{3,StandardEl{K}}) where {K,FD}
     topo = mesh.topo
     K_MAX = max(2*K-1, 2)
-    facedata_col = sizehint!(Dict{Int,FD}(), length(old))
+    areas = Ju3VEM.VEMGeo.get_areas(topo)
+    changed = falses(length(areas))
     scratch = Ju3VEM.VEMGeo.FlattenVecs{3,Int}()
+    n_root_faces = 0
     for face in RootIterator{3}(topo)
-        previous = get(old, face.id, nothing)
+        n_root_faces += 1
+        previous = get(facedata_col, face.id, nothing)
         if previous === nothing
             facedata_col[face.id] = Ju3VEM.VEMUtils.h1_projectors!(face.id, mesh,
                 Ju3VEM.VEMGeo.precompute_face_monomials(face.id, topo, Val(K_MAX)))
+            changed[face.id] = true
             continue
         end
         foreach(empty!, scratch.v.args)
         Ju3VEM.VEMUtils.get_iterative_area_node_ids!(scratch, face, mesh)
-        facedata_col[face.id] = scratch.v.args == previous.face_node_ids.v.args ? previous :
-            Ju3VEM.VEMUtils.h1_projectors!(face.id, mesh, previous.dΩ)
+        scratch.v.args == previous.face_node_ids.v.args && continue
+        facedata_col[face.id] = Ju3VEM.VEMUtils.h1_projectors!(face.id, mesh, previous.dΩ)
+        changed[face.id] = true
     end
-    return facedata_col
+    if length(facedata_col) != n_root_faces # drop the faces that are no longer root faces
+        filter!(entry -> entry.first <= length(areas) &&
+            Ju3VEM.VEMGeo.is_active_root(areas[entry.first]), facedata_col)
+        length(facedata_col) == n_root_faces || error("Face data and root faces disagree")
+    end
+    return changed
 end
 
 function adapt_mesh(cv::CellValues{D,U},
     coarse_marker::AbstractVector{Bool},
-    ref_marker::AbstractVector{Bool}) where {D,U}
+    ref_marker::AbstractVector{Bool};
+    workspace::Union{Nothing,AssemblyWorkspace} = nothing) where {D,U}
 
     topo = cv.mesh.topo
     @timeit to "refine_coarsen" for element in RootIterator{4}(topo)
@@ -207,9 +219,12 @@ function adapt_mesh(cv::CellValues{D,U},
     end
 
     # Same result as CellValues{U}(recycle_mesh!(cv.mesh)), but only faces that
-    # are new or whose nodes changed get their projector recomputed.
+    # are new or whose nodes changed get their projector recomputed. The face data
+    # is updated in place: `cv` is no longer valid afterwards.
     mesh = recycle_mesh!(cv.mesh)
     @timeit to "dof_handler" dh = Ju3VEM.VEMUtils.DofHandler{U}(mesh)
-    @timeit to "facedata" facedata_col = update_facedata(mesh, cv.facedata_col)
-    return CellValues(mesh, cv.vnm, facedata_col, cv.volume_data, dh)
+    @timeit to "facedata" changed_faces = update_facedata!(cv.facedata_col, mesh)
+    # Elements away from the changed faces keep their assembly data.
+    workspace === nothing || mesh_changed!(workspace, changed_faces)
+    return CellValues(mesh, cv.vnm, cv.facedata_col, cv.volume_data, dh)
 end

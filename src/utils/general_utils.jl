@@ -161,6 +161,12 @@ function get_simulation_times(to::TimerOutput)
     return sim_times
 end
 
+# Normally defined with the solvers (utils/amg_utils.jl); a driver with its own
+# `solve_lse` leaves the record at zero.
+if !isdefined(@__MODULE__, :LAST_SOLVE)
+    const LAST_SOLVE = Ref((n=0, nnz=0, iterations=0, setup=0.0, solve=0.0))
+end
+
 """
     record_step_times!(sim_results, to, step, previous) -> SimulationTimes
 

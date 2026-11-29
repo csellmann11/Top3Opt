@@ -44,13 +44,27 @@ function get_state_id(states::DesignVarInfo,el_id::Integer)
 end
 
 
-function fill_states!(states::DesignVarInfo{D},cv::CellValues{D,U},ρ_init) where {D,U}
+"""
+Centroid and volume of a cell. A cell that existed before the adaptation and has no
+changed face (`changed_faces`, see `update_facedata!`) takes them from the backup
+`work`: they are what the recomputation would give.
+"""
+function cell_geometry(element_id::Int,cv::CellValues,work=nothing,changed_faces=nothing)
+    if work !== nothing && changed_faces !== nothing
+        sid = get(work.element_to_state,element_id,0)
+        sid != 0 && faces_unchanged(cv.mesh.topo,element_id,changed_faces) &&
+            return work.center[sid], work.volume[sid]
+    end
+    vol_data = precompute_volume_monomials(element_id,cv.mesh.topo,cv.facedata_col,Val(1))
+    return vol_data.vol_bc, vol_data.integrals[1]
+end
+
+function fill_states!(states::DesignVarInfo{D},cv::CellValues{D,U},ρ_init;
+        work=nothing,changed_faces=nothing) where {D,U}
 
     topo = cv.mesh.topo 
     for (state_id,element) in enumerate(RootIterator{D+1}(topo))
-        vol_data = precompute_volume_monomials(element.id,topo,cv.facedata_col,Val(1))
-        bc                     = vol_data.vol_bc
-        area                   = vol_data.integrals[1]
+        bc, area = cell_geometry(element.id,cv,work,changed_faces)
 
         states.χ_vec[state_id]               = ρ_init
         states.design_vec[state_id]          = ρ_init
@@ -100,7 +114,10 @@ struct DensityTransferWorkspace
     element_to_state::Dict{Int,Int}
     design::Vector{Float64}
     volume::Vector{Float64}
+    center::Vector{SVector{3,Float64}}
 end
+DensityTransferWorkspace(element_to_state,design,volume) =
+    DensityTransferWorkspace(element_to_state,design,volume,SVector{3,Float64}[])
 DensityTransferWorkspace() = DensityTransferWorkspace(Dict{Int,Int}(),Float64[],Float64[])
 
 function backup_design!(work::DensityTransferWorkspace, states::DesignVarInfo)
@@ -110,6 +127,7 @@ function backup_design!(work::DensityTransferWorkspace, states::DesignVarInfo)
     resize!(work.volume,length(states.area_vec))
     copyto!(work.design,states.design_vec)
     copyto!(work.volume,states.area_vec)
+    copyto!(resize!(work.center,length(states.x_vec)),states.x_vec)
     return work
 end
 
@@ -134,14 +152,17 @@ end
 Physical density is temporarily initialized from design. The driver then applies
 its rebuilt filter and projection; transferring physical density alone would
 lose the design history. The optional workspace avoids new field backups.
+With `changed_faces` of the adaptation, untouched cells keep their geometry
+(see `cell_geometry`).
 """
 function update_states_after_mesh_adaption!(states::DesignVarInfo,
         cv::CellValues{D,U},ref_marker::AbstractVector{Bool},coarse_marker::AbstractVector{Bool};
-        workspace::DensityTransferWorkspace=DensityTransferWorkspace()) where {D,U}
+        workspace::DensityTransferWorkspace=DensityTransferWorkspace(),
+        changed_faces=nothing) where {D,U}
     backup_design!(workspace,states)
     topo = cv.mesh.topo
     resize_states!(states,length(RootIterator{D+1}(topo)))
-    fill_states!(states,cv,0.0)
+    fill_states!(states,cv,0.0;work=workspace,changed_faces)
     for (id,sid) in states.el_id_to_state_id
         value = transferred_design(get_volumes(topo)[id],workspace)
         states.design_vec[sid] = value
