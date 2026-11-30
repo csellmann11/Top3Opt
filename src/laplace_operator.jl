@@ -27,21 +27,26 @@ Boundary faces are omitted to impose zero normal flux.
 The dimension-independent TPFA storage calls cell measures `area` and face
 measures `length`; in 3D these contain cell volumes and face areas respectively.
 Call after mesh changes, before constructing or rebuilding a density cache.
+
+`reuse` (the faces of the cache that is about to be rebuilt) and `work` lend their
+arrays to the result; `reuse` is invalid afterwards.
 """
-function build_tpfa_faces(cv, states)
+function build_tpfa_faces(cv, states, reuse::Union{Nothing,TPFAFaces}=nothing,
+        work::TPFAAssemblyWorkspace=TPFAAssemblyWorkspace())
     volumes = states.area_vec
     !isempty(volumes) && all(v -> isfinite(v) && v > 0,volumes) ||
         throw(ArgumentError("TPFA needs finite positive cell volumes"))
-    owners = Dict{Int,Int}()
-    sizehint!(owners,length(cv.facedata_col))
-    left = Int[]; right = Int[]
-    areas = Float64[]; distance_left = Float64[]; distance_right = Float64[]
+    # Owner cell of every face seen once (negative once its second cell arrived).
+    owners = fill!(resize!(work.face_owner,length(Ju3VEM.VEMGeo.get_areas(cv.mesh.topo))),0)
+    left,right,areas,distance_left,distance_right = reuse === nothing ?
+        (Int[],Int[],Float64[],Float64[],Float64[]) :
+        map(empty!,(reuse.left,reuse.right,reuse.length,reuse.distance_left,reuse.distance_right))
     for vector in (left,right,areas,distance_left,distance_right)
         sizehint!(vector,3length(volumes))
     end
     for (element_id,sid) in states.el_id_to_state_id
         Ju3VEM.VEMGeo.iterate_volume_areas(cv.facedata_col,cv.mesh.topo,element_id) do face,fd,_
-            previous = get(owners,face.id,0)
+            previous = owners[face.id]
             if previous == 0
                 owners[face.id] = sid
             else

@@ -79,14 +79,17 @@ Helmholtz with a uniform physical radius; zero keeps the beta0 scaling.
 The regularization length is h_i = cbrt(cell volume), the edge length on cubes.
 """
 function prepare_density_cache(cache,cv,states,pars,options,radius)
-    faces = build_tpfa_faces(cv,states)
+    helmholtz = options.regularization == :helmholtz
+    # A cache of the same kind lends its storage to the rebuilt one.
+    reuse = (helmholtz ? cache isa HelmholtzCache : cache isa DensityCache) ? cache : nothing
+    faces = reuse === nothing ? build_tpfa_faces(cv,states) :
+        build_tpfa_faces(cv,states,reuse.faces,reuse.assembly)
     beta = [2pars.β0*h^2 for h in states.h_vec]
-    if options.regularization == :helmholtz
+    if helmholtz
         radius2 = radius > 0 ? fill(Float64(radius)^2,length(beta)) : beta
-        return cache isa HelmholtzCache ? rebuild_filter!(cache,faces,radius2) :
-            HelmholtzCache(faces,radius2)
+        return reuse === nothing ? HelmholtzCache(faces,radius2) : rebuild_filter!(reuse,faces,radius2)
     end
-    return DensityCache(faces,beta)
+    return reuse === nothing ? DensityCache(faces,beta) : rebuild_density!(reuse,faces,beta)
 end
 
 function map_design!(states,cache::DensityCache,projection,options)

@@ -1,4 +1,19 @@
-function DensityCache(faces::TPFAFaces, beta0::Union{Real,AbstractVector})
+DensityCache(faces::TPFAFaces, beta0::Union{Real,AbstractVector}) = rebuild_density!(
+    DensityCache(faces,Float64[],Float64[],spzeros(0,0),Int[],
+        nothing,Diagonal(Float64[]),nothing,true,NaN,NaN,false,
+        Float64[],Float64[],Float64[],Float64[],false,false,
+        Float64[],Float64[],Float64[],Float64[],Float64[],Float64[],Float64[],Float64[],
+        falses(0),nothing,(;),Float64[],TPFAAssemblyWorkspace()),faces,beta0)
+
+"""
+    rebuild_density!(cache, faces, beta0) -> cache
+
+Put `cache` into the state of a new cache for `faces` and the baseline coefficient
+`beta0`, reusing its storage: the operator is assembled again, and the boost, the
+secant history, the implicit system and all scratch fields start from scratch. Used
+on every remesh; `faces` may reuse the arrays of `cache.faces` (see `build_tpfa_faces`).
+"""
+function rebuild_density!(cache::DensityCache, faces::TPFAFaces, beta0::Union{Real,AbstractVector})
     n = length(faces.area)
     n > 0 || throw(ArgumentError("The density mesh is empty"))
     nf = length(faces.left)
@@ -10,17 +25,32 @@ function DensityCache(faces::TPFAFaces, beta0::Union{Real,AbstractVector})
     all(1 <= i <= n && 1 <= j <= n && i != j for (i,j) in zip(faces.left,faces.right)) ||
         throw(ArgumentError("Invalid TPFA face connectivity"))
     # The caller owns the baseline policy (in 3D: 2*beta0*h_i^2, h_i = cbrt(cell volume)).
-    b = beta0 isa Real ? fill(Float64(beta0),n) : Float64.(beta0)
-    length(b) == n || throw(DimensionMismatch("Baseline regularization coefficient"))
+    beta0 isa Real || length(beta0) == n || throw(DimensionMismatch("Baseline regularization coefficient"))
+    b = resize!(cache.base_beta,n)
+    beta0 isa Real ? fill!(b,beta0) : copyto!(b,beta0)
     all(x -> isfinite(x) && x >= 0,b) || throw(ArgumentError("beta0 must be finite and nonnegative"))
-    K = diffusion_matrix(faces,b)
-    diagonal_indices = [stored_index(K,i,i) for i in 1:n]
-    face_indices = [(stored_index(K,faces.left[f],faces.right[f]),
-        stored_index(K,faces.right[f],faces.left[f])) for f in 1:nf]
-    return DensityCache(faces,b,ones(n),K,diagonal_indices,face_indices,
-        nothing,Diagonal(Float64[]),nothing,true,NaN,NaN,false,
-        Float64[],Float64[],Float64[],Float64[],false,false,
-        zeros(n),zeros(n),zeros(n),zeros(n),Float64[],Float64[],Float64[],zeros(n),falses(n),nothing,(;),Float64[])
+    cache.faces = faces
+    K = cache.stiffness = diffusion_matrix(faces,b,cache.assembly)
+    resize!(cache.diagonal_indices,n)
+    for i in 1:n
+        cache.diagonal_indices[i] = stored_index(K,i,i)
+    end
+    fill!(resize!(cache.beta_relative,n),1.0)
+    cache.system = cache.solver = nothing
+    empty!(cache.preconditioner.diag)
+    cache.system_dirty, cache.system_dt, cache.system_eta0, cache.system_damped = true, NaN, NaN, false
+    cache.secant_valid = cache.damping_active = false
+    for v in (cache.damping,cache.damping_ratio,cache.secant_design,cache.secant_force,
+            cache.design_driving,cache.move_lower,cache.move_upper,cache.push_boost)
+        empty!(v)
+    end
+    for v in (cache.old,cache.rhs,cache.trial,cache.volume_weight,cache.activity_reference)
+        fill!(resize!(v,n),0.0)
+    end
+    fill!(resize!(cache.changed,n),false)
+    cache.diagnostic_work = nothing
+    cache.fields = (;)
+    return cache
 end
 
 """Harmonic face coefficient, including an insulating zero-coefficient cell."""

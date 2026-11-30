@@ -20,6 +20,23 @@ struct TPFAFaces
     distance_right::Vector{Float64}
 end
 
+"""Reusable storage for rebuilding a changing TPFA graph: the coordinate/CSR arrays
+of the operator and the owner of every face while the faces are collected.
+`sparse!` reuses rows/cols/values as the returned CSC arrays. The matrix therefore
+belongs to this workspace and is invalidated by its next assembly.
+"""
+struct TPFAAssemblyWorkspace
+    rows::Vector{Int}
+    cols::Vector{Int}
+    values::Vector{Float64}
+    last_touch::Vector{Int}
+    csr_rowptr::Vector{Int}
+    csr_cols::Vector{Int}
+    csr_values::Vector{Float64}
+    face_owner::Vector{Int}
+end
+TPFAAssemblyWorkspace() = TPFAAssemblyWorkspace(Int[],Int[],Float64[],Int[],Int[],Int[],Float64[],Int[])
+
 """Density update settings. Three orthogonal choices define a gradient-penalty update:
 
 - `scaling` the boost b_i: `:mean` (b = 1), `:local_max`, `:local_lambda` or `:local_free`
@@ -97,7 +114,8 @@ scaling and stays empty otherwise.
 The secant damping history (`damping` D_i, the previous entry state
 `secant_design`/`secant_force`) is empty until `diag` is used; `damping_ratio`
 r_i = D_i/(s*eta*b_i) belongs to the current substep. A new cache (run start,
-every remesh) has no history; `reset_secant!` clears it on a projection beta step.
+every remesh, see `rebuild_density!`) has no history; `reset_secant!` clears it on a
+projection beta step.
 `move_lower`/`move_upper` hold the move-limit box of the current substep; they
 stay empty without a move limit.
 """
@@ -107,7 +125,6 @@ mutable struct DensityCache
     beta_relative::Vector{Float64}
     stiffness::SparseMatrixCSC{Float64,Int}
     diagonal_indices::Vector{Int}
-    face_indices::Vector{NTuple{2,Int}}
     system::Union{Nothing,SparseMatrixCSC{Float64,Int}}
     preconditioner::Diagonal{Float64,Vector{Float64}}
     solver::Union{Nothing,CgWorkspace{Float64,Float64,Vector{Float64}}}
@@ -133,22 +150,8 @@ mutable struct DensityCache
     diagnostic_work::Union{Nothing,DiagnosticWorkspace}
     fields::NamedTuple
     push_boost::Vector{Float64}
+    assembly::TPFAAssemblyWorkspace
 end
-
-"""Reusable coordinate/CSR storage for rebuilding a changing TPFA graph.
-`sparse!` reuses rows/cols/values as the returned CSC arrays. The matrix therefore
-belongs to this workspace and is invalidated by its next assembly.
-"""
-struct TPFAAssemblyWorkspace
-    rows::Vector{Int}
-    cols::Vector{Int}
-    values::Vector{Float64}
-    last_touch::Vector{Int}
-    csr_rowptr::Vector{Int}
-    csr_cols::Vector{Int}
-    csr_values::Vector{Float64}
-end
-TPFAAssemblyWorkspace() = TPFAAssemblyWorkspace(Int[],Int[],Float64[],Int[],Int[],Int[],Float64[])
 
 struct FilterDiagnostics
     product::Vector{Float64}
