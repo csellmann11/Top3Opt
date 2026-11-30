@@ -161,23 +161,22 @@ time limits (`--time`) are selected automatically per mesh and refinement level:
 
 | Refinement level | Hexahedra RAM | Hexahedra time | Voronoi RAM | Voronoi time |
 | --- | --- | --- | --- | --- |
-| 1–3 | 4G | 30 min | 5G | 38 min |
-| 4 | 8G | 1 hour | 10G | 1 h 15 min |
-| 5 | 16G | 6 hours | 20G | 7 h 30 min |
-| 6 | 100G | 48 hours | 125G | 60 hours |
+| 1–3 | 4G | 30 min | 5G | 30 min |
+| 4 | 8G | 1 hour | 10G | 1 hour |
+| 5 | 16G | 4 hours | 20G | 6 hours |
+| 6 | 100G | 24 hours | 160G | 48 hours |
 
-These are provisional reservations with headroom, based on the supplied hex
-measurements: level 3 took 3m24s / 1563.13M peak RSS; level 4 took 24m26s /
-2833.36M. Levels 5/6 use extrapolated budgets, not measured bounds. They assume
-comparable workload and eight CPUs; changing solver, step count, benchmark, or
-CPU count does not automatically rescale the table. Validate level 5 before level 6.
-Voronoi receives 25% extra time and memory, rounded up to whole minutes/GiB.
+Level 6 is about twice the slowest measured run with 16 threads and HYPRE
+(2026-11-27, 200 steps): hexahedra took 11.9 h uniform and 3.7 h adaptive with
+79 GiB peak; Voronoi took 21.8 h uniform with 125 GiB peak, and the adaptive job
+was killed at 125 GiB. Levels 1–5 are estimates. Changing solver, step count,
+benchmark, or CPU count does not rescale the table.
 Adaptive and nonadaptive runs use the same budgets. CPU count does not affect
 the default total RAM request. Both selected resources are printed per job.
 Other meshes or levels require explicit overrides for both memory and time.
 
 Set `MEM_PER_JOB` to override total RAM and `TIME_LIMIT` to override time.
-Overrides are used exactly as supplied, without the Voronoi multiplier.
+Overrides are used exactly as supplied.
 The legacy `MEM_PER_CPU` override is still accepted, but cannot be combined with
 `MEM_PER_JOB`.
 The smoke run uses two CPUs, 4G total RAM, and 30 minutes; override these with

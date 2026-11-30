@@ -169,26 +169,27 @@ if [[ -n "$MEM_PER_JOB" && -n "$MEM_PER_CPU" ]]; then
     exit 2
 fi
 
-# Provisional limits with headroom over measured hex levels 3/4 and extrapolated
-# levels 5/6. Time is in minutes, memory in total GiB (independent of CPU count).
+# Limits per mesh and level: "<memory GiB> <minutes>" (memory is the job total,
+# independent of the CPU count). Level 6 is about twice the slowest measured 16-thread
+# run of 2026-11-27 (hex: 11.9 h, 79 GiB peak; Voronoi: 21.8 h, 125 GiB peak, and an
+# adaptive job killed at 125 GiB); levels 1-5 are estimates.
 # Same limits for adaptive/nonadaptive runs; no assumed saving from adaptivity.
 suggested_resource() {
-    local mesh=$1 ref=$2 resource=$3 memory minutes value
-    case "$ref" in
-        1|2|3) memory=4; minutes=60 ;;
-        4) memory=8; minutes=120 ;;
-        5) memory=16; minutes=720 ;;
-        6) memory=100; minutes=6000 ;;
-        *) echo "No $resource estimate for level $ref; set MEM_PER_JOB/TIME_LIMIT explicitly." >&2; return 2 ;;
+    local mesh=$1 ref=$2 resource=$3 limits value
+    case "$mesh:$ref" in
+        Hexahedra:[123]) limits="4 30" ;;
+        Hexahedra:4)     limits="8 60" ;;
+        Hexahedra:5)     limits="16 240" ;;
+        Hexahedra:6)     limits="100 1440" ;;
+        Voronoi:[123])   limits="5 30" ;;
+        Voronoi:4)       limits="10 60" ;;
+        Voronoi:5)       limits="20 360" ;;
+        Voronoi:6)       limits="160 2880" ;;
+        *) echo "No $resource estimate for mesh $mesh, level $ref; set MEM_PER_JOB/TIME_LIMIT explicitly." >&2; return 2 ;;
     esac
     case "$resource" in
-        memory) value=$memory ;;
-        time) value=$minutes ;;
-    esac
-    case "$mesh" in
-        Hexahedra) ;;
-        Voronoi) value=$(( (value * 5 + 3) / 4 )) ;; # +25%, rounded up
-        *) echo "No $resource estimate for mesh $mesh; set MEM_PER_JOB/TIME_LIMIT explicitly." >&2; return 2 ;;
+        memory) value=${limits% *} ;;
+        time) value=${limits#* } ;;
     esac
     if [[ "$resource" == memory ]]; then
         printf '%sG\n' "$value"
