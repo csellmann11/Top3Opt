@@ -120,7 +120,7 @@ function main(
 
     n = 4
     l_beam, ly, lz, nx, ny, nz, ρ_init = if b_case == :MBB_sym
-        3.0, 0.5, 1.0, 3n, div(n, 2), n, 0.3
+        3.0, 0.5, 1.0, 3n, div(n, 2), n, 0.15
     elseif b_case == :Cantilever_sym
         2.0, 0.5, 1.0, 2n, div(n, 2), n, 0.15
     elseif b_case == :Bending_Beam_sym
