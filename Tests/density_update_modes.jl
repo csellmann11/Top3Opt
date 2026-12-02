@@ -183,3 +183,52 @@ end
     end
     @info "3D regularization smoke outputs" output_root
 end
+
+@testset "Global coefficient 2*beta0*hmin^2" begin
+    cv,states,pars = density_fixture()
+    h = cbrt(0.25*0.25*0.5)
+    @test finest_cell_size(cv,states,1) ≈ h
+    @test finest_cell_size(cv,states,3) ≈ h/4
+    cache = prepare_density_cache(nothing,cv,states,pars,DensityOptions(),0.0;hmin=h/4)
+    @test cache.base_beta ≈ fill(2pars.β0*(h/4)^2,length(states.χ_vec))
+    helmholtz = DensityOptions(regularization=:helmholtz)
+    @test prepare_density_cache(nothing,cv,states,pars,helmholtz,0.0;hmin=h/4).radius2 ≈ cache.base_beta
+end
+
+@testset "2D marking rule: c1 = 2, c2 = c1/n_c^(1+2/d), coarsening guard" begin
+    base = create_rectangular_mesh(4,2,2,2.,1.,1.,StandardEl{1})
+    for element in RootIterator{4}(base.topo)
+        Ju3VEM.VEMGeo._refine!(element,base.topo)
+    end
+    cv = CellValues{3}(Mesh(base.topo,StandardEl{1}()))
+    states = DesignVarInfo{3}(cv,0.3)
+    n = length(states.χ_vec)
+    @test n == 16*8
+    # The finest size is that of the level-2 cells, whatever the current level.
+    @test finest_cell_size(cv,states,2) ≈ 0.25
+    volumes = get_volumes(cv.mesh.topo)
+    protected = falses(length(volumes))
+    mark(indicators;kw...) = mark_elements_for_adaption(cv,indicators,states,zeros(n),2,protected,true;kw...)
+    # Indicators 1 with one peak that sets the mean: c2 = 2/8^(5/3) = 1/16.
+    peaked(mean_value) = (v = ones(n); v[1] = mean_value*n-(n-1); v)
+    refine,coarsen = mark(peaked(20.0))            # 1 < 20/16: every other complete family coarsens
+    @test !any(refine)                             # all cells are at the maximum level
+    @test count(coarsen) == n-8
+    @test !any(mark(peaked(10.0))[2])              # 1 > 10/16
+    # Refinement above c1 = 2 times the mean, below the maximum level only.
+    @test count(mark_elements_for_adaption(cv,peaked(20.0),states,zeros(n),3,protected,true)[1]) == 1
+    # Density activity refines, and such a cell is not coarsened.
+    active = zeros(n); active[5] = 1.0
+    refine,coarsen = mark_elements_for_adaption(cv,peaked(20.0),states,active,3,protected,true)
+    @test refine[get_el_id(states,5)] && !coarsen[get_el_id(states,5)]
+    # Guard: one child differs by 0.05 in density, its family stays refined.
+    family = volumes[volumes[get_el_id(states,n)].parent_id].childs
+    states.χ_vec[n] += 0.05
+    kept = mark(peaked(20.0))[2]
+    @test count(kept) == n-16 && !any(kept[family])
+    @test count(mark(peaked(20.0);coarsen_density_tolerance=0.1)[2]) == n-8
+    @test count(mark(peaked(20.0);coarsen_density_tolerance=Inf)[2]) == n-8
+    # The design is guarded as well.
+    states.χ_vec[n] -= 0.05; states.design_vec[n] += 0.05
+    @test count(mark(peaked(20.0))[2]) == n-16
+end

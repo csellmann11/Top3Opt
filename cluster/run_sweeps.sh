@@ -47,8 +47,8 @@ DENSITY_MARKING_OPTIONS=(true)
 #   ADAPTIVITY_OPTIONS, DENSITY_MARKING_OPTIONS, ADAPTIVITY_AT_START   true | false
 #   FLUX_SCHEME      tpfa (only option)
 #   INTEGRATOR       explicit | semi_implicit      (semi_implicit only for scaling mean/local_max)
-#   REGULARIZATION   gradient  gradient penalty, beta_i = 2*beta0*h_i^2, h_i = cbrt(cell volume)
-#                    helmholtz PDE filter, r²_i = 2*beta0*h_i^2 (forces INTEGRATOR=explicit,
+#   REGULARIZATION   gradient  gradient penalty, beta = 2*beta0*hmin^2 on every cell, hmin = finest cell size
+#                    helmholtz PDE filter, r² = 2*beta0*hmin^2 (forces INTEGRATOR=explicit,
 #                              requires SCALING=mean and DIAG=false)
 #   SCALING          mean      uniform boost b_i = 1
 #                    local_max beta_i and eta_i boosted by the neighbor max |p|
@@ -66,7 +66,7 @@ DENSITY_MARKING_OPTIONS=(true)
 #   PROJECTION_BETA_INITIAL      number > 0        projection only: initial steepness beta
 #   OBSTACLE_MAX_WEIGHT          number > 0 | Inf  obstacle only: cap of the weight g
 #                                Settings of the inactive mechanism are ignored.
-#   BETA0            number >= 0                   regularization strength; coefficient 2*beta0*h_i^2.
+#   BETA0            number >= 0                   regularization strength; coefficient 2*beta0*hmin^2.
 #                                                  Above beta0 = 1 a one-cell 0->1 interface cannot
 #                                                  be stationary under SCALING=local_max
 #   ETA0            number > 0                    viscosity; larger = smaller density steps.

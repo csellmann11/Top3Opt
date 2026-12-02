@@ -24,7 +24,7 @@ end
     indicators[1] = 1.
     markers = falses(length(get_volumes(cv.mesh.topo)))
     ref,_ = mark_elements_for_adaption(cv,indicators,states,zeros(length(indicators)),
-        2,markers,false,2.,0.125;vertex_scaling=false)
+        2,markers,false,2.)
     @test ref[get_el_id(states,1)]
     @test count(ref) == 1
 end

@@ -78,7 +78,46 @@ end
 
 
 
+"""Coarsening guard: keep a family refined whose children differ in a cell field.
 
+A family that is marked for coarsening stays refined when the values of one of `fields`
+(cell fields indexed by state: the physical density and the design) differ by more than
+`tolerance` among its children. Averaging such a family puts the parent out of balance:
+its density changes in the next update, the activity marks it for refinement, the children
+relax and are coarsened again. `tolerance = Inf` disables the guard. It only removes
+coarsening marks. Returns the number of families kept refined. Same rule as the 2D code.
+"""
+function guard_coarsening!(coarse_marker,volumes,e2s,fields,tolerance)
+    isfinite(tolerance) || return 0
+    kept = 0
+    for id in eachindex(coarse_marker)
+        element = volumes[id]
+        is_root(element) && continue
+        children = element.childs
+        all(child -> coarse_marker[child],children) || continue
+        for field in fields
+            lower,upper = extrema(field[e2s[child]] for child in children)
+            if upper-lower > tolerance
+                coarse_marker[children] .= false
+                kept += 1
+                break
+            end
+        end
+    end
+    return kept
+end
+
+"""
+Mixed marking, the rule of the 2D code. With the mean indicator `m`, a cell is refined if
+its density is active (`density_marking`) or its indicator exceeds `c1*m`, and marked for
+coarsening if its indicator is below `c2*m` with
+
+    c2 = c1/n_c^(1+2/D),
+
+`n_c` the number of children of its family (8 on hexahedra: c2 = c1/32 in 3D). Only complete
+families are coarsened, and only if the densities of their children agree within
+`coarsen_density_tolerance` (`guard_coarsening!`, `Inf` = no guard).
+"""
 function mark_elements_for_adaption(
     cv::CellValues{D,U},
     element_error::Union{Dict{Int,Float64},AbstractVector{<:Real}},
@@ -87,53 +126,49 @@ function mark_elements_for_adaption(
     max_ref_level::Int,
     no_coarsening_marker::AbstractVector{Bool},
     density_marking::Bool,
-    upper_error_bound::Float64 = 16.0,
-    lower_error_bound::Float64 = 0.25;
-    vertex_scaling::Bool = true
+    c1::Float64 = 2.0;
+    coarsen_density_tolerance::Float64 = 0.01
     ) where {D,U}
 
     topo = cv.mesh.topo
+    volumes = get_volumes(topo)
     e2s = states.el_id_to_state_id
 
-    ref_marker    = zeros(Bool,length(get_volumes(topo)))
+    ref_marker    = zeros(Bool,length(volumes))
     coarse_marker = copy(ref_marker)
 
     m_error = mean(values(element_error))
-     
-
-
 
     for (el_id,state_id) in e2s
-
-        n_vertices = length(get_volume_node_ids(topo,el_id))
-        refinement_bound = vertex_scaling ? lower_error_bound * 4*n_vertices : upper_error_bound
         error  = element_error isa AbstractVector ? element_error[state_id] : element_error[el_id]
-        element = get_volumes(topo)[el_id]
-        ref_level = element.refinement_level
-        dχi    = state_changed[state_id]
- 
+        element = volumes[el_id]
         has_parent = element.parent_id != 0
 
         # Cached activity includes physical changes from filtering/projection.
-        density_active = !iszero(dχi) && density_marking
-        if (density_active || error > m_error * refinement_bound) &&  ref_level < max_ref_level
-            ref_marker[el_id] = true
-        elseif error < m_error * lower_error_bound && has_parent && dχi == 0.0
+        density_active = density_marking && !iszero(state_changed[state_id])
+        if density_active || error > m_error * c1
+            ref_marker[el_id] = element.refinement_level < max_ref_level
+        elseif has_parent
+            n_children = length(volumes[element.parent_id].childs)
+            error < m_error * c1/n_children^(1+2/D) || continue
             (el_id <= length(no_coarsening_marker) && no_coarsening_marker[el_id]) && continue
             coarse_marker[el_id] = true
         end
     end
 
-    # remove coarse marker from children, if not all childs are marked for coarseing 
+    # remove coarse marker from children, if not all childs are marked for coarseing
     for el_id in eachindex(coarse_marker)
-        element = get_volumes(topo)[el_id] 
-        is_root(element) && continue 
+        element = volumes[el_id]
+        is_root(element) && continue
 
         child_ids = element.childs
         if any(id -> !coarse_marker[id], child_ids)
             coarse_marker[child_ids] .= false
         end
     end
+
+    guard_coarsening!(coarse_marker,volumes,e2s,(states.χ_vec,states.design_vec),
+        coarsen_density_tolerance)
 
     return ref_marker, coarse_marker
 end

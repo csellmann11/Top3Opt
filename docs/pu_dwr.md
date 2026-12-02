@@ -72,9 +72,10 @@ cell-center contributions reach exactly one cell. Each `abs(C_K)` is added
 directly to its own cell. Consequently, the sum of the marking indicators equals
 `sum(abs(eta_i))+sum(abs(C_K))`.
 
-PU-DWR uses the 2D marking thresholds: refine above twice the mean cell indicator,
-and consider coarsening below one eighth of the mean. The existing sDWR marking
-thresholds are retained. Density activity, maximum refinement, protected cells,
+PU-DWR and sDWR use the marking rule of the 2D code: refine above c1 = 2 times the mean
+cell indicator, and consider coarsening below c2 = c1/n_c^(1+2/d) times the mean (n_c
+children per family; 1/16 on hexahedra). A family is coarsened only if the densities of
+its children agree within `coarsen_density_tolerance` (default 0.01). Density activity, maximum refinement, protected cells,
 and complete coarsening families still participate in the final marking decision.
 
 ## Cost and cache lifetime
