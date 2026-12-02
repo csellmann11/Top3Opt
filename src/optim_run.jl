@@ -31,6 +31,12 @@ function run_optimization(
     density_substeps::Int = 0,
     filter_tolerance::Float64 = 1e-12,
     density_activity_tolerance::Float64 = 1e-3,
+    # A family is coarsened only if the densities of its children agree within this
+    # tolerance (`guard_coarsening!`); Inf = no guard.
+    coarsen_density_tolerance::Float64 = 0.01,
+    # false: the global coefficient 2*beta0*hmin^2 on every cell (hmin = `finest_cell_size`),
+    # as in the 2D thesis runs. true: the per-cell coefficient 2*beta0*h_K^2.
+    local_beta::Bool = false,
     tolerance::Float64 = 1e-5,
     n_conv_until_stop::Int = 2,
     take_snapshots_at::AbstractVector{Int} = 1:30:MAX_OPT_STEPS,
@@ -76,7 +82,9 @@ function run_optimization(
 
     
     states = DesignVarInfo{U}(cv, sim_pars.ρ_init)
-
+    coarsen_density_tolerance >= 0 ||
+        throw(ArgumentError("coarsen_density_tolerance must be nonnegative (Inf: no guard)"))
+    hmin = local_beta ? nothing : finest_cell_size(cv,states,MAX_REF_LEVEL)
 
 
 
@@ -118,7 +126,7 @@ function run_optimization(
             @timeit to "adaptivity" ch = create_constraint_handler(cv,b_case;boundary_data)
             @timeit to "state_update" begin
                 @timeit to "prepare_density" density_cache = prepare_density_cache(
-                    density_cache,cv,states,sim_pars,options,radius)
+                    density_cache,cv,states,sim_pars,options,radius;hmin)
                 projection_rebuild!(density_projection,states.area_vec)
                 map_design!(states,density_cache,density_projection,options)
             end
@@ -213,10 +221,8 @@ function run_optimization(
             !do_adaptivity && continue
             ref_marker, coarse_marker = mark_elements_for_adaption(cv, 
                             element_error,states,state_changed,
-                            MAX_REF_LEVEL,no_coarsening_marker,density_marking,
-                            error_estimator == :pu_dwr ? 2.0 : 16.0,
-                            error_estimator == :pu_dwr ? 0.125 : 0.25;
-                            vertex_scaling=error_estimator == :sdwr)
+                            MAX_REF_LEVEL,no_coarsening_marker,density_marking;
+                            coarsen_density_tolerance)
 
 
             if any(ref_marker) || any(coarse_marker)

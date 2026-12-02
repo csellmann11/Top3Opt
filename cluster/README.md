@@ -33,7 +33,7 @@ by that neighbor's grayness 4θ(1−θ).
 See [regularization options](../docs/regularization.md) for complete examples.
 The generator defaults to `REGULARIZATION=gradient`, `SCALING=local_free`,
 `INTEGRATOR=explicit`, `DIAG=false`, `MOVE_LIMIT=Inf`, `PROJECTION=false`,
-`BETA0=1.0` and `ETA0=15.0`; override them in the environment, e.g.
+`BETA0=2.0` and `ETA0=15.0`; override them in the environment, e.g.
 `SCALING=local_max DIAG=true PROJECTION=true BETA0=0.5 bash cluster/run_sweeps.sh`.
 `BETA0` and `ETA0` are passed to the driver as `--beta0` and `--eta0`. Helmholtz and
 `local_lambda`/`local_free` with the semi-implicit integrator print a warning and switch to explicit;

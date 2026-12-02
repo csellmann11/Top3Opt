@@ -70,6 +70,15 @@ function compute_strain_energy(dh,eldata_col,u,states,sim_pars)
         dh,eldata_col,u,states,sim_pars)
 end
 
+"""Size of the finest cell the run can reach: the smallest h_K/2^(max_ref_level - level_K)
+over the cells, h_K = cbrt(cell volume). It does not change under mesh adaptation of
+hexahedra (a refinement halves h_K and raises the level by one)."""
+function finest_cell_size(cv,states,max_ref_level)
+    volumes = get_volumes(cv.mesh.topo)
+    return minimum(states.h_vec[state_id]/2.0^(max_ref_level-volumes[el_id].refinement_level)
+        for (el_id,state_id) in states.el_id_to_state_id)
+end
+
 """Build on mesh changes only. Helmholtz retains its work arrays across remeshing.
 A new gradient cache starts without secant damping history.
 
@@ -77,14 +86,16 @@ All regularizations share the per-cell coefficient 2*beta0*h_i^2: the gradient
 penalties use it as beta_i, Helmholtz as r²_i. A positive `radius` overrides
 Helmholtz with a uniform physical radius; zero keeps the beta0 scaling.
 The regularization length is h_i = cbrt(cell volume), the edge length on cubes.
+A number `hmin` replaces h_i on every cell: the global coefficient 2*beta0*hmin^2 of the
+thesis runs (`finest_cell_size`); both agree on a uniform mesh of the finest level.
 """
-function prepare_density_cache(cache,cv,states,pars,options,radius)
+function prepare_density_cache(cache,cv,states,pars,options,radius;hmin=nothing)
     helmholtz = options.regularization == :helmholtz
     # A cache of the same kind lends its storage to the rebuilt one.
     reuse = (helmholtz ? cache isa HelmholtzCache : cache isa DensityCache) ? cache : nothing
     faces = reuse === nothing ? build_tpfa_faces(cv,states) :
         build_tpfa_faces(cv,states,reuse.faces,reuse.assembly)
-    beta = [2pars.β0*h^2 for h in states.h_vec]
+    beta = [2pars.β0*(hmin === nothing ? h : hmin)^2 for h in states.h_vec]
     if helmholtz
         radius2 = radius > 0 ? fill(Float64(radius)^2,length(beta)) : beta
         return reuse === nothing ? HelmholtzCache(faces,radius2) : rebuild_filter!(reuse,faces,radius2)

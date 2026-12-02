@@ -16,6 +16,7 @@ runs do not reuse directories of the old rule. Projected runs carry the
 continuation rule (`;C=stall`), since `advance_on_stall` changed their beta schedule.
 Explicit gradient runs with zero requested substeps carry `;N=cfl`: their count now
 comes from the measured CFL limit alone instead of the former fixed formula.
+All runs carry `;K=hmin;A=guard`: global regularization coefficient and 2D marking rule.
 """
 function generate_setting_hash(args=parse_commandline())
     integrator = get(args,"integrator",:explicit) == :semi_implicit ? :implicit : :explicit
@@ -44,6 +45,9 @@ function generate_setting_hash(args=parse_commandline())
     # Explicit gradient substeps from the measured CFL limit only (former fixed count removed).
     get(args,"regularization",:gradient) != :helmholtz && integrator == :explicit &&
         get(args,"density_substeps",0) == 0 && (encoded *= ";N=cfl")
+    # Global coefficient 2*beta0*hmin^2 and the 2D marking rule (c1 = 2, c2 = c1/n_c^(1+2/d),
+    # coarsening guard): these runs do not reuse directories of the per-cell coefficient.
+    encoded *= ";K=hmin;A=guard"
     fingerprint = bytes2hex(sha256(encoded))[1:16]
     return string("s",args["max_opt_steps"],"r",args["max_ref_level"],
         "m",first(string(args["mesh_type"])),"a",Int(args["do_adaptivity"]),

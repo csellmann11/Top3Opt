@@ -21,7 +21,7 @@ does not expect a `ToOpt3` package module.
 | `--diag true` | Secant reaction damping of the gradient penalty | `false` |
 | `--move_limit` | Per-cell box `|x³ - x_old³| <= move_limit*dt` per substep, all updates | `Inf` |
 | `--projection true` | Smooth volume-preserving projection and automatic continuation | `false` |
-| `--beta0` | Regularization strength; per-cell coefficient `2*beta0*h_i²` with `h_i = cbrt(cell volume)` | `3.0` |
+| `--beta0` | Regularization strength; coefficient `2*beta0*hmin²` on every cell, `hmin` = size of the finest cell the run can reach (`finest_cell_size`); `run_optimization(...;local_beta=true)` gives the per-cell `2*beta0*h_i²`, `h_i = cbrt(cell volume)` | `3.0` |
 | `--eta0` | Viscosity of the density update | `15.0` |
 | `--filter_radius` | Uniform Helmholtz radius override; zero uses r²_i = 2·β0·h_i², the same coefficient as the gradient penalties | `0.0` |
 | `--density_substeps` | Requested subdivisions of one optimization time unit | `0` |
