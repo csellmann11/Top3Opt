@@ -29,7 +29,10 @@ function solve_lse_hypre(
         precond = HYPRE.BoomerAMG(;
             NumFunctions=3,       # 3 DOFs for elasticity
             CoarsenType=10,       # HMIS (High-Parallel/Low-Memory Coarsening)
-            RelaxType=6,          # Sym G.S./Jacobi
+            # Chebyshev smoothing: independent of the OpenMP thread count. Hybrid symmetric
+            # Gauss-Seidel (6) is Jacobi across the thread blocks and loses positive
+            # definiteness for 4 or more threads: PCG then stops early with relres = NaN.
+            RelaxType=16,
             # Aggressive coarsening on the first levels: 2-4x cheaper setup, about
             # twice the iterations, lower total (measured 2026-11-25). 0 disables it.
             AggNumLevels=parse(Int, get(ENV, "HYPRE_AGG_NUM_LEVELS", "1")),
@@ -63,6 +66,8 @@ function solve_lse_hypre(
             iterations = HYPRE.GetNumIterations(solver)
             relres = HYPRE.GetFinalRelativeResidualNorm(solver)
         end
+        isfinite(relres) || error("HYPRE PCG broke down after $iterations iterations " *
+            "(relres = $relres): the preconditioner is not positive definite")
         copy!(u, x)
     finally
         # Deterministically release every HYPRE C object created above.
